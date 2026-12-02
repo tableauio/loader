@@ -47,6 +47,17 @@ func (x *Generator) mapCtor(index *index.LevelIndex) string {
 	}
 }
 
+// newOrderedIndexMap returns the constructor expression for one ordered-index map.
+func (x *Generator) newOrderedIndexMap(index *index.LevelIndex) string {
+	keyType := x.orderedIndexMapKeyType(index)
+	valueType := "[]*" + x.g.QualifiedGoIdent(x.mapValueType(index))
+	compare := ""
+	if len(index.ColFields) != 1 {
+		compare = "compare" + keyType
+	}
+	return helper.OrderedMapNew(x.g, x.mapCtor(index), keyType, valueType, compare)
+}
+
 func (x *Generator) orderedIndexKeys(index *index.LevelIndex) helper.MapKeySlice {
 	var keys helper.MapKeySlice
 	for _, field := range index.ColFields {
@@ -80,21 +91,36 @@ func (x *Generator) genOrderedIndexTypeDef() {
 				x.g.P("}")
 				x.g.P()
 
-				// generate Less func to implement cmp.Ordered interface
-				x.g.P("func (x ", keyType, ") Less(other ", keyType, ") bool {")
-				for i, key := range keys {
-					if i == len(keys)-1 {
-						x.g.P("return x.", key.FieldName, " < other.", key.FieldName)
-					} else {
-						x.g.P("if x.", key.FieldName, " != other.", key.FieldName, " {")
-						x.g.P("return x.", key.FieldName, " < other.", key.FieldName)
-						x.g.P("}")
+				if helper.UseSortedMap {
+					// sorted.Map orders keys with func(K, K) int.
+					x.g.P("func compare", keyType, "(a, b ", keyType, ") int {")
+					for i, key := range keys {
+						if i == len(keys)-1 {
+							x.g.P("return ", helper.CmpCompare(x.g), "(a.", key.FieldName, ", b.", key.FieldName, ")")
+						} else {
+							x.g.P("if c := ", helper.CmpCompare(x.g), "(a.", key.FieldName, ", b.", key.FieldName, "); c != 0 {")
+							x.g.P("return c")
+							x.g.P("}")
+						}
 					}
+					x.g.P("}")
+				} else {
+					// generate Less func to implement the treemap Lesser interface
+					x.g.P("func (x ", keyType, ") Less(other ", keyType, ") bool {")
+					for i, key := range keys {
+						if i == len(keys)-1 {
+							x.g.P("return x.", key.FieldName, " < other.", key.FieldName)
+						} else {
+							x.g.P("if x.", key.FieldName, " != other.", key.FieldName, " {")
+							x.g.P("return x.", key.FieldName, " < other.", key.FieldName)
+							x.g.P("}")
+						}
+					}
+					x.g.P("}")
 				}
-				x.g.P("}")
 				x.g.P()
 			}
-			x.g.P("type ", x.orderedIndexMapType(index), " = ", helper.TreeMapPackage.Ident("TreeMap"), "[", x.orderedIndexMapKeyType(index), ", []*", x.mapValueType(index), "]")
+			x.g.P("type ", x.orderedIndexMapType(index), " = ", helper.OrderedMapType(x.g), "[", x.orderedIndexMapKeyType(index), ", []*", x.mapValueType(index), "]")
 			x.g.P()
 		}
 	}
@@ -127,7 +153,7 @@ func (x *Generator) genOrderedIndexLoader() {
 	x.g.P("// OrderedIndex init.")
 	for lm := x.descriptor.LevelMessage; lm != nil; lm = lm.NextLevel {
 		for _, index := range lm.OrderedIndexes {
-			x.g.P("x.", x.orderedIndexContainerName(index, 0), " = ", helper.TreeMapPackage.Ident(x.mapCtor(index)), "[", x.orderedIndexMapKeyType(index), ", []*", x.mapValueType(index), "]()") 
+			x.g.P("x.", x.orderedIndexContainerName(index, 0), " = ", x.newOrderedIndexMap(index))
 			for i := 1; i < lm.LeveledContainerDepth(); i++ {
 				if i == 1 {
 					x.g.P("x.", x.orderedIndexContainerName(index, i), " = make(map[", x.keys[0].Type, "]*", x.orderedIndexMapType(index), ")")
@@ -212,17 +238,17 @@ func (x *Generator) generateOneMulticolumnOrderedIndex(lm *index.LevelMessage, i
 
 func (x *Generator) genOrderedIndexLoaderCommon(lm *index.LevelMessage, index *index.LevelIndex, parentDataName string) {
 	indexContainerName := x.orderedIndexContainerName(index, 0)
-	x.g.P("value, _ := x.", indexContainerName, ".Get(key)")
-	x.g.P("x.", indexContainerName, ".Put(key, append(value, ", parentDataName, "))")
+	x.g.P("value, _ := x.", indexContainerName, ".", helper.MapGetMethod(), "(key)")
+	x.g.P("x.", indexContainerName, ".", helper.MapPutMethod(), "(key, append(value, ", parentDataName, "))")
 	for i := 1; i < lm.LeveledContainerDepth(); i++ {
 		orderedIndexContainerName := x.orderedIndexContainerName(index, i)
 		valueName := orderedIndexContainerName + "Value"
 		if i == 1 {
 			x.g.P("if x.", orderedIndexContainerName, "[k1] == nil {")
-			x.g.P("x.", orderedIndexContainerName, "[k1] = ", helper.TreeMapPackage.Ident(x.mapCtor(index)), "[", x.orderedIndexMapKeyType(index), ", []*", x.mapValueType(index), "]()")
+			x.g.P("x.", orderedIndexContainerName, "[k1] = ", x.newOrderedIndexMap(index))
 			x.g.P("}")
-			x.g.P(valueName, ", _ := x.", orderedIndexContainerName, "[k1].Get(key)")
-			x.g.P("x.", orderedIndexContainerName, "[k1].Put(key, append(", valueName, ", ", parentDataName, "))")
+			x.g.P(valueName, ", _ := x.", orderedIndexContainerName, "[k1].", helper.MapGetMethod(), "(key)")
+			x.g.P("x.", orderedIndexContainerName, "[k1].", helper.MapPutMethod(), "(key, append(", valueName, ", ", parentDataName, "))")
 		} else {
 			var fields []string
 			for j := 1; j <= i; j++ {
@@ -232,10 +258,10 @@ func (x *Generator) genOrderedIndexLoaderCommon(lm *index.LevelMessage, index *i
 			keyName := orderedIndexContainerName + "Keys"
 			x.g.P(keyName, " := ", levelIndexKeyType, "{", strings.Join(fields, ", "), "}")
 			x.g.P("if x.", orderedIndexContainerName, "[", keyName, "] == nil {")
-			x.g.P("x.", orderedIndexContainerName, "[", keyName, "] = ", helper.TreeMapPackage.Ident(x.mapCtor(index)), "[", x.orderedIndexMapKeyType(index), ", []*", x.mapValueType(index), "]()")
+			x.g.P("x.", orderedIndexContainerName, "[", keyName, "] = ", x.newOrderedIndexMap(index))
 			x.g.P("}")
-			x.g.P(valueName, ", _ := x.", orderedIndexContainerName, "[", keyName, "].Get(key)")
-			x.g.P("x.", orderedIndexContainerName, "[", keyName, "].Put(key, append(", valueName, ", ", parentDataName, "))")
+			x.g.P(valueName, ", _ := x.", orderedIndexContainerName, "[", keyName, "].", helper.MapGetMethod(), "(key)")
+			x.g.P("x.", orderedIndexContainerName, "[", keyName, "].", helper.MapPutMethod(), "(key, append(", valueName, ", ", parentDataName, "))")
 		}
 	}
 }
@@ -260,22 +286,29 @@ func (x *Generator) genOrderedIndexSorter() {
 				}
 				x.g.P("}")
 				x.g.P("}")
-				x.g.P("x.", x.orderedIndexContainerName(index, 0), ".Range(func(key ", x.orderedIndexMapKeyType(index), ", itemList []*", x.mapValueType(index), ") bool {")
-				x.g.P(helper.SortPackage.Ident("Slice"), "(itemList, ", indexContainerName, "Sorter(itemList))")
-				x.g.P("return true")
-				x.g.P("})")
+				x.genOrderedIndexRange("x."+x.orderedIndexContainerName(index, 0), index, indexContainerName)
 				// Iterate all leveled containers.
 				for i := 1; i < lm.LeveledContainerDepth(); i++ {
 					x.g.P("for _, itemMap := range x.", x.orderedIndexContainerName(index, i), " {")
-					x.g.P("itemMap.Range(func(key ", x.orderedIndexMapKeyType(index), ", itemList []*", x.mapValueType(index), ") bool {")
-					x.g.P(helper.SortPackage.Ident("Slice"), "(itemList, ", indexContainerName, "Sorter(itemList))")
-					x.g.P("return true")
-					x.g.P("})")
+					x.genOrderedIndexRange("itemMap", index, indexContainerName)
 					x.g.P("}")
 				}
 			}
 		}
 	}
+}
+
+func (x *Generator) genOrderedIndexRange(recv string, index *index.LevelIndex, sorterName string) {
+	if helper.UseSortedMap {
+		x.g.P("for _, itemList := range ", recv, ".All() {")
+		x.g.P(helper.SortPackage.Ident("Slice"), "(itemList, ", sorterName, "Sorter(itemList))")
+		x.g.P("}")
+		return
+	}
+	x.g.P(recv, ".Range(func(key ", x.orderedIndexMapKeyType(index), ", itemList []*", x.mapValueType(index), ") bool {")
+	x.g.P(helper.SortPackage.Ident("Slice"), "(itemList, ", sorterName, "Sorter(itemList))")
+	x.g.P("return true")
+	x.g.P("})")
 }
 
 func (x *Generator) genOrderedIndexFinders() {
@@ -289,7 +322,7 @@ func (x *Generator) genOrderedIndexFinders() {
 			x.g.P("// OrderedIndex: ", index.Index)
 			x.g.P()
 
-			x.g.P("// Find", index.Name(), "Map finds the ordered index: key(", index.Index, ") to value(", x.mapValueType(index), ") treemap.")
+			x.g.P("// Find", index.Name(), "Map finds the ordered index: key(", index.Index, ") to value(", x.mapValueType(index), ") ", helper.OrderedContainerWord(), ".")
 			x.g.P("// One key may correspond to multiple values, which are represented by a slice.")
 			x.g.P("func (x *", messagerName, ") Find", index.Name(), "Map() *", x.orderedIndexMapType(index), " {")
 			x.g.P("return x.", indexContainerName)
@@ -302,9 +335,9 @@ func (x *Generator) genOrderedIndexFinders() {
 			x.g.P("// Find", index.Name(), " finds a slice of all values of the given key(s).")
 			x.g.P("func (x *", messagerName, ") Find", index.Name(), "(", params, ") []*", x.mapValueType(index), " {")
 			if len(index.ColFields) == 1 {
-				x.g.P("val, _ := x.", indexContainerName, ".Get(", args, ")")
+				x.g.P("val, _ := x.", indexContainerName, ".", helper.MapGetMethod(), "(", args, ")")
 			} else {
-				x.g.P("val, _ := x.", indexContainerName, ".Get(", x.orderedIndexMapKeyType(index), "{", args, "})")
+				x.g.P("val, _ := x.", indexContainerName, ".", helper.MapGetMethod(), "(", x.orderedIndexMapKeyType(index), "{", args, "})")
 			}
 			x.g.P("return val")
 			x.g.P("}")
@@ -328,7 +361,7 @@ func (x *Generator) genOrderedIndexFinders() {
 				partArgs := partKeys.GenGetArguments()
 
 				x.g.P("// Find", index.Name(), "Map", i, " finds the index: key(", index.Index, ") to value(", x.mapValueType(index), "),")
-				x.g.P("// which is the upper ", loadutil.Ordinal(i), "-level treemap specified by (", partArgs, ").")
+				x.g.P("// which is the upper ", loadutil.Ordinal(i), "-level ", helper.OrderedContainerWord(), " specified by (", partArgs, ").")
 				x.g.P("// One key may correspond to multiple values, which are represented by a slice.")
 				x.g.P("func (x *", messagerName, ") Find", index.Name(), "Map", i, "(", partParams, ") *", x.orderedIndexMapType(index), " {")
 				if len(partKeys) == 1 {
@@ -340,7 +373,7 @@ func (x *Generator) genOrderedIndexFinders() {
 				x.g.P("}")
 				x.g.P()
 
-				x.g.P("// Find", index.Name(), i, " finds a slice of all values of the given key(s) in the upper ", loadutil.Ordinal(i), "-level treemap")
+				x.g.P("// Find", index.Name(), i, " finds a slice of all values of the given key(s) in the upper ", loadutil.Ordinal(i), "-level ", helper.OrderedContainerWord())
 				x.g.P("// specified by (", partArgs, ").")
 				x.g.P("func (x *", messagerName, ") Find", index.Name(), i, "(", partParams, ", ", params, ") []*", x.mapValueType(index), " {")
 				x.g.P("m := x.Find", index.Name(), "Map", i, "(", partArgs, ")")
@@ -348,15 +381,15 @@ func (x *Generator) genOrderedIndexFinders() {
 				x.g.P("return nil")
 				x.g.P("}")
 				if len(index.ColFields) == 1 {
-					x.g.P("val, _ := m.Get(", args, ")")
+					x.g.P("val, _ := m.", helper.MapGetMethod(), "(", args, ")")
 				} else {
-					x.g.P("val, _ := m.Get(", x.orderedIndexMapKeyType(index), "{", args, "})")
+					x.g.P("val, _ := m.", helper.MapGetMethod(), "(", x.orderedIndexMapKeyType(index), "{", args, "})")
 				}
 				x.g.P("return val")
 				x.g.P("}")
 				x.g.P()
 
-				x.g.P("// FindFirst", index.Name(), i, " finds the first value of the given key(s) in the upper ", loadutil.Ordinal(i), "-level treemap")
+				x.g.P("// FindFirst", index.Name(), i, " finds the first value of the given key(s) in the upper ", loadutil.Ordinal(i), "-level ", helper.OrderedContainerWord())
 				x.g.P("// specified by (", partArgs, "), or nil if no value found.")
 				x.g.P("func (x *", messagerName, ") FindFirst", index.Name(), i, "(", partParams, ", ", params, ") *", x.mapValueType(index), " {")
 				x.g.P("val := x.Find", index.Name(), i, "(", partArgs, ", ", args, ")")
