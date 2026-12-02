@@ -81,7 +81,7 @@ func (x *Generator) genOrderedMapTypeDef(md protoreflect.MessageDescriptor, dept
 				nextOrderedMap := x.mapType(nextMapFD)
 				x.g.P("type ", orderedMapValue, "= ", helper.PairPackage.Ident("Pair"), "[*", nextOrderedMap, ", *", currValueType, "];")
 			}
-			x.g.P("type ", orderedMap, "= ", helper.TreeMapPackage.Ident("TreeMap"), "[", keyType, ", ", x.mapValueFieldType(fd), "]")
+			x.g.P("type ", orderedMap, "= ", helper.OrderedMapType(x.g), "[", keyType, ", ", x.mapValueFieldType(fd), "]")
 			x.g.P()
 			break
 		}
@@ -131,7 +131,7 @@ func (x *Generator) genOrderedMapLoader(md protoreflect.MessageDescriptor, depth
 			mapName := fmt.Sprintf("x.Data().Get%s()", field.GoName)
 			nextMapFD := getNextLevelMapFD(fd.MapValue())
 			if depth == 1 {
-				x.g.P("x.orderedMap = ", helper.TreeMapPackage.Ident("New"), "[", keyType, ", ", x.mapValueFieldType(fd), "]()")
+				x.g.P("x.orderedMap = ", helper.OrderedMapNew(x.g, "New", keyType, x.mapValueFieldType(fd), ""))
 			}
 			if depth != 1 {
 				mapName = fmt.Sprintf("v%d.Get%s()", depth-1, field.GoName)
@@ -140,10 +140,10 @@ func (x *Generator) genOrderedMapLoader(md protoreflect.MessageDescriptor, depth
 					keyName = fmt.Sprintf("boolToInt(%s)", keyName)
 				}
 				x.g.P("k", depth-1, "v := &", lastOrderedMapValue, "{")
-				x.g.P("First: ", helper.TreeMapPackage.Ident("New"), "[", keyType, ", ", x.mapValueFieldType(fd), "](),")
+				x.g.P("First: ", helper.OrderedMapNew(x.g, "New", keyType, x.mapValueFieldType(fd), ""), ",")
 				x.g.P("Second: v", depth-1, ",")
 				x.g.P("}")
-				x.g.P("map", depth-1, ".Put(", keyName, ", k", depth-1, "v)")
+				x.g.P("map", depth-1, ".", helper.MapPutMethod(), "(", keyName, ", k", depth-1, "v)")
 			}
 			x.g.P("for k", depth, ", v", depth, " := range ", mapName, "{")
 			if depth == 1 {
@@ -158,7 +158,7 @@ func (x *Generator) genOrderedMapLoader(md protoreflect.MessageDescriptor, depth
 				if needConvertBoolNext {
 					keyName = fmt.Sprintf("boolToInt(%s)", keyName)
 				}
-				x.g.P("map", depth, ".Put(", keyName, ", v", depth, ")")
+				x.g.P("map", depth, ".", helper.MapPutMethod(), "(", keyName, ", v", depth, ")")
 			}
 			x.g.P("}")
 			break
@@ -210,7 +210,7 @@ func (x *Generator) genOrderedMapGetters(md protoreflect.MessageDescriptor, dept
 				if lastKeyType == "int" {
 					keyName = fmt.Sprintf("boolToInt(%s)", keyName)
 				}
-				x.g.P("if val, ok := conf.Get(", keyName, "); !ok {")
+				x.g.P("if val, ok := conf.", helper.MapGetMethod(), "(", keyName, "); !ok {")
 				x.g.P(`return nil, `, helper.FmtPackage.Ident("Errorf"), `("`, lastKeyName, `(%v) %w", `, lastKeyName, `, ErrNotFound)`)
 				x.g.P("} else {")
 				x.g.P(`return val.First, nil`)

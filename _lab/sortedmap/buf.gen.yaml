@@ -1,0 +1,31 @@
+version: v2
+# Override go_package so codegen lands in this module instead of
+# test/go-tableau-loader/protoconf (hardcoded in the shared protos).
+managed:
+  enabled: true
+  disable:
+    - file_option: go_package
+      module: buf.build/tableauio/tableau
+  override:
+    - file_option: go_package
+      value: github.com/tableauio/loader/_lab/sortedmap/protoconf
+inputs:
+  # Use the main test buf workspace; only generate protos that exercise
+  # ordered maps and ordered indexes. paths are relative to this directory.
+  - directory: ../../test
+    paths:
+      - ../../test/proto/item_conf.proto
+      - ../../test/proto/common_conf.proto
+      - ../../test/proto/index_conf.proto
+      - ../../test/proto/test_conf.proto
+plugins:
+  - remote: buf.build/protocolbuffers/go:v1.34.2
+    out: protoconf
+    opt: paths=source_relative
+  - local: ["go", "run", "-C", "../..", "./cmd/protoc-gen-go-tableau-loader"]
+    out: protoconf/loader
+    opt:
+      - paths=source_relative
+      - pkg=loader
+      - sortedmap=true
+    strategy: all
