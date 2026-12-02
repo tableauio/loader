@@ -1,4 +1,6 @@
 #pragma once
+#include <cassert>
+
 #include "protoconf/hub.pc.h"
 
 template <class T, const bool threaded = false>
