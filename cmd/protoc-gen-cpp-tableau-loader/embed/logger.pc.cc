@@ -7,8 +7,14 @@
 #include <unistd.h>
 #endif
 
+#include <chrono>
 #include <cstdarg>
+#include <cstdio>
+#include <ctime>
 #include <filesystem>
+#if __cplusplus >= 202002L
+#include <format>
+#endif
 #include <iomanip>
 #include <system_error>
 #include <thread>

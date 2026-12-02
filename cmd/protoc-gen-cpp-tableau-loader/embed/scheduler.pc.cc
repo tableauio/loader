@@ -1,5 +1,7 @@
 #include "scheduler.pc.h"
 
+#include <cstdlib>
+
 namespace tableau {
 namespace internal {
 // Thread-local storage (TLS)
@@ -47,7 +49,7 @@ bool Scheduler::IsLoopThread() const { return thread_id_ == std::this_thread::ge
 
 void Scheduler::AssertInLoopThread() const {
   if (!IsLoopThread()) {
-    abort();
+    std::abort();
   }
 }
 }  // namespace internal

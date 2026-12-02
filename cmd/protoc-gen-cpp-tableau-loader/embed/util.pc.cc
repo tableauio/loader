@@ -1,6 +1,12 @@
 #include "util.pc.h"
 
+#include <cerrno>
+#include <cstdint>
+#include <cstring>
 #include <fstream>
+#include <iterator>
+#include <unordered_map>
+#include <vector>
 
 #include "logger.pc.h"
 #include "tableau/protobuf/tableau.pb.h"
